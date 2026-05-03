@@ -1,0 +1,41 @@
+% ===== Error Analysis Table =====
+\begin{table}[t]
+\centering
+\caption{Error analysis: P/R/F1 (\%) on test sentence subsets per domain.}
+\label{tab:error}
+\begin{tabular}{llcccr}
+\hline
+\textbf{Domain} & \textbf{Subset} & \textbf{P} & \textbf{R} & \textbf{F1} & \textbf{\#Sents} \\
+\hline
+Restaurant & Overall & 69.68 & 67.83 & 68.74 & 492 \\
+ & Negation sentences & 0.0 & 0.0 & 0.0 & 0 \\
+ & Multi-triplet sents & 71.99 & 68.64 & 70.28 & 218 \\
+ & Long aspect ($>$3 tok) & 53.22 & 49.73 & 51.41 & 75 \\
+\hline
+Laptop & Overall & 66.19 & 50.76 & 57.46 & 328 \\
+ & Negation sentences & 0.0 & 0.0 & 0.0 & 0 \\
+ & Multi-triplet sents & 64.71 & 47.62 & 54.86 & 100 \\
+ & Long aspect ($>$3 tok) & 45.71 & 30.19 & 36.36 & 31 \\
+\hline
+\end{tabular}
+\end{table}
+
+% ===== Polarity Confusion Table =====
+\begin{table}[t]
+\centering
+\caption{Polarity confusion matrix for correctly-localised spans (gold$\to$predicted).}
+\label{tab:polarity_confusion}
+\begin{tabular}{llccc}
+\hline
+\textbf{Domain} & \textbf{Gold} & \textbf{$\to$POS} & \textbf{$\to$NEG} & \textbf{$\to$NEU} \\
+\hline
+Restaurant & POS & 489 & 1 & 1 \\
+Restaurant & NEG & 5 & 67 & 4 \\
+Restaurant & NEU & 13 & 5 & 7 \\
+\hline
+Laptop & POS & 176 & 5 & 0 \\
+Laptop & NEG & 0 & 57 & 0 \\
+Laptop & NEU & 6 & 13 & 0 \\
+\hline
+\end{tabular}
+\end{table}

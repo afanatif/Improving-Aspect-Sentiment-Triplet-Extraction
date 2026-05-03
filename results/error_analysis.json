@@ -1,0 +1,297 @@
+{
+  "restaurant": {
+    "overall": {
+      "tp": 563,
+      "fp": 245,
+      "fn": 267,
+      "n_sents": 492,
+      "precision": 69.68,
+      "recall": 67.83,
+      "f1": 68.74
+    },
+    "negation": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "n_sents": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    "multi_triplet": {
+      "tp": 383,
+      "fp": 149,
+      "fn": 175,
+      "n_sents": 218,
+      "precision": 71.99,
+      "recall": 68.64,
+      "f1": 70.28
+    },
+    "long_aspect": {
+      "tp": 91,
+      "fp": 80,
+      "fn": 92,
+      "n_sents": 75,
+      "precision": 53.22,
+      "recall": 49.73,
+      "f1": 51.41
+    },
+    "polarity_confusion": {
+      "POS": {
+        "POS": 489,
+        "NEU": 1,
+        "NEG": 1
+      },
+      "NEG": {
+        "NEG": 67,
+        "NEU": 4,
+        "POS": 5
+      },
+      "NEU": {
+        "POS": 13,
+        "NEU": 7,
+        "NEG": 5
+      }
+    },
+    "examples": {
+      "false_negatives": [
+        {
+          "text": "",
+          "missed": [
+            "((20, 20), (23, 23), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((3, 4), (1, 1), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((8, 11), (2, 2), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((2, 3), (7, 8), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((1, 1), (3, 5), 'NEG')"
+          ]
+        }
+      ],
+      "false_positives": [
+        {
+          "text": "",
+          "spurious": [
+            "((20, 20), (25, 25), 'NEG')",
+            "((5, 6), (4, 4), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((6, 11), (2, 2), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((2, 3), (7, 7), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((1, 1), (7, 7), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((10, 10), (9, 9), 'POS')"
+          ]
+        }
+      ],
+      "polarity_errors": [
+        {
+          "text": "",
+          "gold_polarity": "NEG",
+          "pred_polarity": "NEU"
+        },
+        {
+          "text": "",
+          "gold_polarity": "NEG",
+          "pred_polarity": "POS"
+        },
+        {
+          "text": "",
+          "gold_polarity": "POS",
+          "pred_polarity": "NEU"
+        },
+        {
+          "text": "",
+          "gold_polarity": "POS",
+          "pred_polarity": "NEG"
+        },
+        {
+          "text": "",
+          "gold_polarity": "NEU",
+          "pred_polarity": "POS"
+        }
+      ]
+    }
+  },
+  "laptop": {
+    "overall": {
+      "tp": 233,
+      "fp": 119,
+      "fn": 226,
+      "n_sents": 328,
+      "precision": 66.19,
+      "recall": 50.76,
+      "f1": 57.46
+    },
+    "negation": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "n_sents": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    "multi_triplet": {
+      "tp": 110,
+      "fp": 60,
+      "fn": 121,
+      "n_sents": 100,
+      "precision": 64.71,
+      "recall": 47.62,
+      "f1": 54.86
+    },
+    "long_aspect": {
+      "tp": 16,
+      "fp": 19,
+      "fn": 37,
+      "n_sents": 31,
+      "precision": 45.71,
+      "recall": 30.19,
+      "f1": 36.36
+    },
+    "polarity_confusion": {
+      "POS": {
+        "POS": 176,
+        "NEG": 5
+      },
+      "NEG": {
+        "NEG": 57
+      },
+      "NEU": {
+        "NEG": 13,
+        "POS": 6
+      }
+    },
+    "examples": {
+      "false_negatives": [
+        {
+          "text": "",
+          "missed": [
+            "((1, 2), (4, 5), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((9, 11), (2, 3), 'NEG')",
+            "((6, 7), (2, 3), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((14, 15), (8, 8), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((11, 11), (5, 8), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "missed": [
+            "((9, 11), (5, 7), 'NEG')"
+          ]
+        }
+      ],
+      "false_positives": [
+        {
+          "text": "",
+          "spurious": [
+            "((9, 11), (5, 5), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((8, 9), (18, 19), 'NEG')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((6, 6), (12, 12), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((8, 8), (13, 13), 'POS')"
+          ]
+        },
+        {
+          "text": "",
+          "spurious": [
+            "((2, 2), (3, 3), 'POS')",
+            "((1, 1), (3, 3), 'POS')"
+          ]
+        }
+      ],
+      "polarity_errors": [
+        {
+          "text": "",
+          "gold_polarity": "NEU",
+          "pred_polarity": "NEG"
+        },
+        {
+          "text": "",
+          "gold_polarity": "NEU",
+          "pred_polarity": "NEG"
+        },
+        {
+          "text": "",
+          "gold_polarity": "NEU",
+          "pred_polarity": "POS"
+        },
+        {
+          "text": "",
+          "gold_polarity": "NEU",
+          "pred_polarity": "NEG"
+        },
+        {
+          "text": "",
+          "gold_polarity": "POS",
+          "pred_polarity": "NEG"
+        }
+      ]
+    }
+  }
+}

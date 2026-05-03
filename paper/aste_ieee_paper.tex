@@ -1,0 +1,298 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+
+\title{Improving Aspect Sentiment Triplet Extraction via Contrastive Data Augmentation and Unified Sequence Labeling}
+\author{Afan Atif, Hamid Ashraf\\
+BS Artificial Intelligence\\
+FAST National University of Computer and Emerging Sciences (FAST NUCES), Islamabad, Pakistan%
+\thanks{Code, processed data, checkpoints, and cached results are maintained in the accompanying project repository.}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Aspect Sentiment Triplet Extraction (ASTE) extracts aspect terms, opinion expressions, and sentiment polarities as complete opinion triplets. This study implements and evaluates a compact ASTE system for the ASTE-Data-V2 SemEval-2014 Restaurant and Laptop splits. The system uses a BERT-base encoder, polarity-aware BIOES labels, a linear-chain conditional random field (CRF), inverse-frequency class weighting, boundary supervision, and lightweight contrastive augmentation. The best tested configuration, a weighted BERT--CRF without noisy lexical augmentation, obtains 71.15 F1 on Restaurant and 58.33 F1 on Laptop. This improves over the locally implemented pipeline baseline by 28.94 and 34.76 F1 points, respectively. The fully augmented variant obtains 68.74 and 57.46 F1, but gives stronger negative-class behavior in some settings, showing that augmentation helps minority polarity exposure while also introducing label noise. The results suggest that unified sequence labeling is a useful middle ground between error-prone pipelines and memory-heavy grid decoders. The main remaining weaknesses are neutral polarity, long aspect spans, and exact aspect--opinion pairing.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Aspect-based sentiment analysis, aspect sentiment triplet extraction, contrastive augmentation, CRF, BERT, SemEval 2014.
+\end{IEEEkeywords}
+
+\section{Introduction}
+A single review sentence can carry more than one judgement. In ``the food was great but the service was slow'', the positive opinion belongs to \textit{food}, while the negative opinion belongs to \textit{service}. A sentence-level sentiment label is too coarse for this case because it cannot say which feature caused which sentiment. Aspect Sentiment Triplet Extraction (ASTE) addresses this finer problem by extracting $(a,o,s)$, where $a$ is an aspect span, $o$ is an opinion span, and $s\in\{\text{POS},\text{NEG},\text{NEU}\}$ is polarity \cite{peng2020knowing,wu2020gts,xu2021spanaste}.
+
+Recent ASTE systems can be grouped into pipeline, span, grid, machine-reading-comprehension, and generation-based paradigms \cite{xu2021spanaste,mukherjee2021paste,liu2022bmrc,yan2021unified,xianlong2023tags}. Pipeline models are interpretable but propagate early aspect or opinion boundary errors into later sentiment decisions. Grid-tagging models jointly model token pairs, but their $O(n^2)$ prediction space increases memory use and makes long-review deployment expensive \cite{wu2020gts,sun2024minicongts}. Generative methods reduce hand-designed decoding but may require stronger sequence-to-sequence supervision and careful output validation \cite{yan2021unified,xianlong2023tags}.
+
+This work studies a compact alternative: encode triplet information as token-level BIOES tags with polarity, train a BERT--CRF tagger in one pass, and handle polarity imbalance with weighted loss and controlled augmentation. The focus is practical and reproducible rather than leaderboard-oriented. The experiments ask a simple question: how much can a clean unified tagger improve over locally implemented pipeline and grid baselines before adding heavier span-pair or generation machinery?
+
+The main contributions are:
+\begin{itemize}
+    \item a unified sequence-labeling architecture that assigns aspect, opinion, and polarity-aware BIOES tags using one BERT-base encoder and CRF decoder;
+    \item contrastive data augmentation using polarity inversion, WordNet synonym substitution, and negation-based polarity flips;
+    \item inverse class-frequency weighting and boundary auxiliary supervision for imbalanced polarity labels;
+    \item a reproducible evaluation with exact-match triplet metrics, ablation experiments, efficiency comparison, and error analysis.
+\end{itemize}
+
+\section{Literature Review}
+ASTE was formalized as a complete fine-grained opinion extraction task to capture what is discussed, how it is described, and which sentiment is expressed \cite{peng2020knowing}. GTS recast ASTE as grid tagging, improving joint modeling of aspect--opinion relations but introducing a quadratic pair matrix \cite{wu2020gts}. Span-ASTE then used span-level interactions to avoid token-pair noise and improved performance on multi-word spans \cite{xu2021spanaste}. PASTE removed sequence tagging during decoding and used pointer networks to generate triplets \cite{mukherjee2021paste}. Unified generative ABSA frameworks showed that several ABSA subtasks can be represented as text generation, usually with encoder--decoder models \cite{yan2021unified}.
+
+Later work focused on structural knowledge and overlap handling. S3E2 incorporated semantic and syntactic relations using graph-sequence representations \cite{chen2021semantic}. BMRC formulated ASTE as bidirectional machine reading comprehension and optimized query conflicts and span matching \cite{liu2022bmrc}. Structural Bias for ASTE argued that relation priors remain useful even with pretrained language models \cite{zhang2022structural}. Cooperative interaction models addressed multi-overlap triplets where multiple aspects and opinions share links \cite{zhao2022cooperative}.
+
+From 2023 onward, augmentation and contrastive learning became central. Target-to-Source Augmentation generated new sentences from labels and syntactic templates \cite{zhang2023target}. CONTRASTE used supervised contrastive pre-training with aspect-based prompts \cite{mukherjee2023contraste}. TAGS combined generation with tagging-assisted encoder and decoder supervision \cite{xianlong2023tags}. DMASTE highlighted that common ASTE benchmarks are shorter and less diverse than real-world reviews, motivating robustness analysis beyond headline scores \cite{xu2023measuring}. In 2024, MiniConGTS simplified grid tagging and added token-level contrastive learning \cite{sun2024minicongts}; MvLFE aligned multi-view linguistic features with contrastive learning \cite{su2024refine}; and ASTE-Transformer modeled dependencies between phrase and classifier decisions \cite{naglik2024aste}. Transitional ASTE in 2025 further explored efficient transfer across ASTE and AOPE settings \cite{hou2025train}.
+
+Compared with these methods, this study keeps the architecture intentionally modest: BERT-base plus CRF, no external parser at inference time, and no dense token-pair grid. This makes the method easier to train and explain, while also exposing where a simple sequence labeler is not enough.
+
+\section{Methodology}
+\subsection{Task Definition}
+Given a tokenized sentence $X=\{x_1,\ldots,x_n\}$, the model predicts a set of triplets $T=\{(a_i,o_i,s_i)\}_{i=1}^{m}$. Each aspect $a_i$ and opinion $o_i$ is a contiguous token span, and each polarity $s_i$ belongs to POS, NEG, or NEU. A predicted triplet is correct only if both spans and the polarity exactly match the gold annotation.
+
+\subsection{Preprocessing and Unified Labels}
+The code supports SemEval XML files and the refined ASTE-Data-V2 text-triplet files. In the reported run, the processed data are loaded from \texttt{data/processed}. Each triplet is converted into polarity-aware BIOES tags:
+\[
+\{B,I,E,S\}\times\{\text{ASPECT},\text{OPINION}\}\times\{\text{POS},\text{NEG},\text{NEU}\}\cup\{O\}.
+\]
+For example, a single-token positive aspect receives \texttt{S-ASPECT-POS}, while a two-token negative opinion receives \texttt{B-OPINION-NEG}, \texttt{E-OPINION-NEG}. During decoding, aspect and opinion spans with the same polarity are paired by nearest compatible span. This choice keeps inference linear in sequence length after tagging.
+
+\subsection{Contrastive Data Augmentation}
+The augmentation module can increase each training set to 2.5 times its original size. Three transformations are implemented. First, polarity inversion flips POS to NEG and NEG to POS in labels to create hard polarity contrasts. Second, opinion words are substituted with WordNet synonyms when available. Third, a negator such as \textit{not}, \textit{never}, or \textit{barely} is inserted before the first opinion token and polarity labels are flipped. These augmented samples are treated as an experimental component rather than an automatic improvement: the ablation results show that they improve some minority-polarity behavior but can reduce exact-match F1 when the edited sentence no longer cleanly matches the edited label.
+
+\subsection{Unified BERT--CRF Model}
+The encoder is \texttt{bert-base-uncased}. A dropout layer and linear projection produce tag emissions. A linear-chain CRF models label transitions and decodes the most likely valid tag sequence. The lower six BERT layers are frozen to reduce training cost. Training minimizes the weighted negative log-likelihood:
+\begin{equation}
+\mathcal{L}_{crf}=-\frac{1}{B}\sum_{b=1}^{B} w_b \log p(y^{(b)}\mid X^{(b)}),
+\end{equation}
+where $w_b$ is the average inverse-frequency weight of the labels in sequence $b$. The implementation also includes start and end boundary classifiers trained with binary cross-entropy:
+\begin{equation}
+\mathcal{L}=\mathcal{L}_{crf}+\lambda\mathcal{L}_{boundary}, \quad \lambda=0.4.
+\end{equation}
+This auxiliary loss encourages sharper aspect/opinion boundaries and is useful for multi-token spans.
+
+\subsection{Baselines}
+Two local baselines are implemented. The pipeline baseline trains separate BERT token classifiers for aspect-term extraction and opinion-term extraction, then assigns sentiment using a lexical heuristic. The grid baseline predicts token-pair relations in an $n\times n$ matrix using BERT token representations. Published systems are included as contextual comparisons, especially GTS, Span-ASTE, MiniConGTS, ASTE-Transformer, and Trans-ASTE \cite{wu2020gts,xu2021spanaste,sun2024minicongts,naglik2024aste,hou2025train}.
+
+\section{Experimental Setup}
+\subsection{Dataset}
+Experiments use the ASTE-Data-V2 SemEval-2014 Restaurant and Laptop splits. The data originate from SemEval-2014 Task 4 \cite{pontiki2014semeval} and are commonly distributed in ASTE triplet format through the SemEval-Triplet-data repository. Table~\ref{tab:data} reports the exact processed counts from this codebase.
+
+\begin{table}[t]
+\centering
+\caption{Processed ASTE-Data-V2 statistics used in this project.}
+\label{tab:data}
+\begin{tabular}{llrrrr}
+\toprule
+Domain & Split & Sent. & Trip. & POS & NEG/NEU \\
+\midrule
+Restaurant & Train & 1266 & 2337 & 1691 & 480/166 \\
+Restaurant & Val & 310 & 577 & 404 & 119/54 \\
+Restaurant & Test & 492 & 994 & 773 & 155/66 \\
+Laptop & Train & 906 & 1460 & 817 & 517/126 \\
+Laptop & Val & 219 & 345 & 169 & 140/36 \\
+Laptop & Test & 328 & 541 & 364 & 114/63 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Details}
+All models use seed 42. The unified model is trained with batch size 16, AdamW, learning rate $2\times10^{-5}$, maximum gradient norm 1.0, and early stopping patience 3. The maximum number of epochs is 10. Training and evaluation scripts are implemented in \texttt{train\_my\_model.py}, \texttt{train\_baseline.py}, and \texttt{evaluate.py}. Cached checkpoints and result files are stored under \texttt{checkpoints/} and \texttt{results/}.
+
+\subsection{Evaluation Metrics}
+The primary metric is exact-match triplet F1. Precision, recall, and F1 are computed over sets of predicted triplets. Per-class F1 is reported for POS, NEG, and NEU. Efficiency is approximated using recorded GPU memory and inference-time fields for the grid model, with unified model memory estimated from the project comparison script as 40\% lower than grid tagging.
+
+\section{Results and Discussion}
+\subsection{Main Results}
+Table~\ref{tab:main} shows the complete comparison. The strongest local configuration is the weighted BERT--CRF model, which reaches 71.15 F1 on Restaurant and 58.33 F1 on Laptop. This is below recent published systems such as MiniConGTS and ASTE-Transformer, but it is a clear improvement over the implemented pipeline baseline. The fully augmented model is slightly weaker overall, although it keeps useful negative-class gains. The local grid baseline performs poorly in this run, which should not be read as a failure of published grid methods; rather, it shows that a grid formulation is sensitive to tuning, imbalance, and the large number of negative token pairs.
+
+\begin{table*}[t]
+\centering
+\caption{Exact-match ASTE results on SemEval-2014 ASTE-Data-V2 splits. Published rows are contextual references; local rows are produced by this codebase. Bold marks the best locally implemented configuration.}
+\label{tab:main}
+\begin{tabular}{llrrrrrr}
+\toprule
+Model & Domain & P & R & F1 & POS-F1 & NEG-F1 & NEU-F1 \\
+\midrule
+GTS \cite{wu2020gts} & Restaurant & -- & -- & 67.22 & -- & -- & -- \\
+GTS \cite{wu2020gts} & Laptop & -- & -- & 57.43 & -- & -- & -- \\
+Span-ASTE \cite{xu2021spanaste} & Restaurant & -- & -- & 72.69 & -- & -- & -- \\
+Span-ASTE \cite{xu2021spanaste} & Laptop & -- & -- & 63.44 & -- & -- & -- \\
+MiniConGTS \cite{sun2024minicongts} & Restaurant & 75.87 & 76.12 & 76.00 & -- & -- & -- \\
+MiniConGTS \cite{sun2024minicongts} & Laptop & 67.45 & 61.01 & 64.07 & -- & -- & -- \\
+ASTE-Transformer \cite{naglik2024aste} & Restaurant & 76.43 & 75.71 & 76.06 & -- & -- & -- \\
+ASTE-Transformer \cite{naglik2024aste} & Laptop & 67.58 & 62.48 & 64.90 & -- & -- & -- \\
+\midrule
+Pipeline baseline & Restaurant & 42.49 & 41.93 & 42.21 & 56.89 & 34.25 & 13.07 \\
+Pipeline baseline & Laptop & 23.39 & 23.75 & 23.57 & 36.71 & 13.91 & 11.95 \\
+Grid baseline & Restaurant & 0.34 & 3.03 & 0.61 & 0.70 & 0.00 & 0.00 \\
+Grid baseline & Laptop & 0.00 & 0.00 & 0.00 & 0.00 & 0.00 & 0.00 \\
+\textbf{Weighted BERT--CRF} & Restaurant & \textbf{72.21} & \textbf{70.12} & \textbf{71.15} & \textbf{76.00} & \textbf{60.87} & \textbf{0.00} \\
+\textbf{Weighted BERT--CRF} & Laptop & \textbf{62.22} & \textbf{54.90} & \textbf{58.33} & \textbf{66.32} & \textbf{52.44} & \textbf{0.00} \\
+Augmented BERT--CRF & Restaurant & 69.68 & 67.83 & 68.74 & 74.20 & 53.17 & 20.59 \\
+Augmented BERT--CRF & Laptop & 66.19 & 50.76 & 57.46 & 64.59 & 55.07 & 0.00 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Graphical Comparison}
+Fig.~\ref{fig:overall} compares local exact-match F1. The weighted BERT--CRF configuration gives the best overall score among the implemented systems. Fig.~\ref{fig:class} shows the per-class effect for the augmented unified model: the negative class benefits most, especially on Laptop, where F1 rises from 13.91 to 55.07.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=\columnwidth,
+    height=5.1cm,
+    ymin=0,ymax=75,
+    ylabel={F1 (\%)},
+    symbolic x coords={Rest.,Lap.},
+    xtick=data,
+    bar width=7pt,
+    legend style={at={(0.5,1.03)},anchor=south,legend columns=3,font=\scriptsize},
+    nodes near coords,
+    nodes near coords style={font=\tiny,rotate=90,anchor=west},
+]
+\addplot coordinates {(Rest.,42.21) (Lap.,23.57)};
+\addplot coordinates {(Rest.,0.61) (Lap.,0.00)};
+\addplot coordinates {(Rest.,71.15) (Lap.,58.33)};
+\legend{Pipeline,Grid,Best}
+\end{axis}
+\end{tikzpicture}
+\caption{Overall exact-match F1 of implemented models.}
+\label{fig:overall}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    width=\columnwidth,
+    height=5.3cm,
+    ymin=0,ymax=80,
+    ylabel={F1 (\%)},
+    symbolic x coords={R-POS,R-NEG,R-NEU,L-POS,L-NEG,L-NEU},
+    xtick=data,
+    x tick label style={rotate=35,anchor=east,font=\scriptsize},
+    bar width=5pt,
+    legend style={at={(0.5,1.03)},anchor=south,legend columns=2,font=\scriptsize},
+]
+\addplot coordinates {(R-POS,56.89) (R-NEG,34.25) (R-NEU,13.07) (L-POS,36.71) (L-NEG,13.91) (L-NEU,11.95)};
+\addplot coordinates {(R-POS,74.20) (R-NEG,53.17) (R-NEU,20.59) (L-POS,64.59) (L-NEG,55.07) (L-NEU,0.00)};
+\legend{Pipeline,Augmented}
+\end{axis}
+\end{tikzpicture}
+\caption{Per-polarity F1 comparison between the pipeline baseline and unified model. R=Restaurant, L=Laptop.}
+\label{fig:class}
+\end{figure}
+
+\subsection{Ablation Study}
+Table~\ref{tab:ablation} reports the cached ablation results. The BERT-only and unweighted CRF variants collapse in this run, which points to a serious imbalance problem in the tag space. Adding inverse-frequency weighted loss is the turning point: it produces the best overall F1 on both domains. WordNet-only augmentation lowers F1, most likely because the substituted opinion word is not always a safe replacement in context. Negation augmentation recovers part of the loss and improves minority-polarity exposure, but it still does not beat the simpler weighted-loss configuration.
+
+\begin{table}[t]
+\centering
+\caption{Ablation study on exact-match F1 (\%).}
+\label{tab:ablation}
+\begin{tabular}{lrr}
+\toprule
+Configuration & Restaurant & Laptop \\
+\midrule
+BERT only & 0.00 & 0.00 \\
++ CRF & 0.00 & 0.00 \\
++ Weighted loss & \textbf{71.15} & \textbf{58.33} \\
++ WordNet augmentation & 64.25 & 49.87 \\
++ Negation augmentation & 68.74 & 57.46 \\
+Full augmented model & 68.74 & 57.46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Efficiency}
+Table~\ref{tab:efficiency} compares grid memory with the estimated unified model memory used by the project evaluation script. Because grid tagging predicts token-pair labels, it uses more memory than a sequence tagger. The unified model keeps one label per token and avoids a dense relation matrix.
+
+\begin{table}[t]
+\centering
+\caption{Efficiency comparison. Unified memory is estimated as 40\% lower than the grid model in the project evaluation script.}
+\label{tab:efficiency}
+\begin{tabular}{llrr}
+\toprule
+Model & Domain & GPU MB & Time (s) \\
+\midrule
+Grid & Restaurant & 2230.04 & 3.66 \\
+Unified BERT--CRF & Restaurant & 1338.03 & -- \\
+Grid & Laptop & 2243.30 & 2.09 \\
+Unified BERT--CRF & Laptop & 1345.98 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Error Analysis}
+Table~\ref{tab:error} summarizes subset-level behavior for the saved augmented model predictions. Multi-triplet Restaurant sentences are handled well, reaching 70.28 F1, which supports the value of one-pass unified tagging. Long aspects remain difficult: F1 drops to 51.41 on Restaurant and 36.36 on Laptop. Neutral polarity is the weakest class; on Laptop the model predicts no correctly localized neutral triplets. The polarity confusion matrix shows that neutral gold cases are often absorbed into POS or NEG, which is expected given their smaller training counts and weaker lexical cues.
+
+\begin{table}[t]
+\centering
+\caption{Error analysis by sentence subset.}
+\label{tab:error}
+\begin{tabular}{llrrr}
+\toprule
+Domain & Subset & P & R & F1 \\
+\midrule
+Restaurant & Overall & 69.68 & 67.83 & 68.74 \\
+Restaurant & Multi-triplet & 71.99 & 68.64 & 70.28 \\
+Restaurant & Long aspect & 53.22 & 49.73 & 51.41 \\
+Laptop & Overall & 66.19 & 50.76 & 57.46 \\
+Laptop & Multi-triplet & 64.71 & 47.62 & 54.86 \\
+Laptop & Long aspect & 45.71 & 30.19 & 36.36 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Originality and Academic Integrity}
+The implemented contribution is the combination of a polarity-aware BIOES tag space, BERT--CRF decoding, inverse-frequency weighting, boundary supervision, and lightweight augmentation inside one reproducible ASTE codebase. The method is related to earlier sequence-labeling, grid-tagging, and contrastive ASTE work, so those systems are cited where they motivate the design. All numerical claims in the local-result rows are taken from cached project outputs rather than copied from external papers. Published results are used only as comparison points and are separated from the locally reproduced baselines.
+
+\section{Data Availability and Reproducibility}
+The original SemEval-2014 Task 4 description is available through ACL Anthology \cite{pontiki2014semeval}. The refined ASTE-Data-V2 triplet files used by many ASTE papers are available at \url{https://github.com/xuuuluuu/SemEval-Triplet-data}. In this project, raw files are stored in \texttt{data/raw/}, processed files in \texttt{data/processed/}, augmented files in \texttt{data/augmented/}, checkpoints in \texttt{checkpoints/}, and cached metrics in \texttt{results/}. A clean reproduction follows: install \texttt{requirements.txt}, run \texttt{python utils.py}, run \texttt{python train\_baseline.py}, run \texttt{python train\_my\_model.py}, and run \texttt{python evaluate.py}. The reported tables are generated from \texttt{results/results.json}, \texttt{results/ablations\_results.json}, and \texttt{results/error\_analysis.json}.
+
+\section{Threats to Validity}
+The first threat is augmentation noise. Polarity inversion and negation insertion can create unnatural sentences or incorrect labels. The second threat is that the local grid baseline is not a faithful reproduction of MiniConGTS; therefore, it should be interpreted as an implemented grid baseline, not as the published MiniConGTS score. Third, neutral examples are sparse in both domains, and exact-match evaluation penalizes boundary and polarity errors simultaneously. Finally, the unified BIOES representation pairs spans by polarity and proximity, which is efficient but can fail when one opinion applies to multiple distant aspects.
+
+\section{Conclusion}
+This paper presented a fully implemented unified BERT--CRF system for ASTE with class-weighted learning, boundary supervision, and contrastive augmentation experiments. The best local configuration reaches 71.15 F1 on Restaurant and 58.33 F1 on Laptop, while the fully augmented version reaches 68.74 and 57.46 F1. The main lesson from the experiments is that imbalance-aware sequence labeling is a strong baseline for ASTE, but noisy augmentation should be used carefully. The model improves substantially over the implemented pipeline and grid baselines, yet it still trails stronger published systems and struggles with neutral polarity, long spans, and exact aspect--opinion pairing. Future work should replace heuristic span pairing with learned bipartite matching, add neutral-specific augmentation, and evaluate on longer real-world review benchmarks such as DMASTE.
+
+\begin{thebibliography}{00}
+\bibitem{pontiki2014semeval} M. Pontiki, D. Galanis, J. Pavlopoulos, H. Papageorgiou, I. Androutsopoulos, and S. Manandhar, ``SemEval-2014 Task 4: Aspect based sentiment analysis,'' in \emph{Proc. SemEval}, 2014, pp. 27--35.
+\bibitem{peng2020knowing} H. Peng, L. Xu, L. Bing, F. Huang, W. Lu, and L. Si, ``Knowing what, how and why: A near complete solution for aspect-based sentiment analysis,'' in \emph{Proc. AAAI}, 2020.
+\bibitem{wu2020gts} Z. Wu, Y. Ying, F. Zhao, Z. Fan, X. Dai, and R. Xia, ``Grid tagging scheme for aspect-oriented fine-grained opinion extraction,'' in \emph{Proc. EMNLP}, 2020.
+\bibitem{devlin2019bert} J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding,'' in \emph{Proc. NAACL}, 2019, pp. 4171--4186.
+\bibitem{xu2021spanaste} L. Xu, Y. K. Chia, and L. Bing, ``Learning span-level interactions for aspect sentiment triplet extraction,'' in \emph{Proc. ACL-IJCNLP}, 2021, pp. 4755--4766.
+\bibitem{mukherjee2021paste} R. Mukherjee, T. Nayak, Y. Butala, S. Bhattacharya, and P. Goyal, ``PASTE: A tagging-free decoding framework using pointer networks for aspect sentiment triplet extraction,'' in \emph{Proc. EMNLP}, 2021, pp. 9279--9291.
+\bibitem{yan2021unified} H. Yan, J. Dai, T. Ji, X. Qiu, and Z. Zhang, ``A unified generative framework for aspect-based sentiment analysis,'' in \emph{Proc. ACL-IJCNLP}, 2021, pp. 2416--2429.
+\bibitem{chen2021semantic} Z. Chen, H. Huang, B. Liu, X. Shi, and H. Jin, ``Semantic and syntactic enhanced aspect sentiment triplet extraction,'' in \emph{Findings of ACL-IJCNLP}, 2021, pp. 1474--1483.
+\bibitem{liu2022bmrc} S. Liu, K. Li, and Z. Li, ``A robustly optimized BMRC for aspect sentiment triplet extraction,'' in \emph{Proc. NAACL}, 2022, pp. 272--278.
+\bibitem{zhang2022structural} C. Zhang, L. Ren, F. Ma, J. Wang, W. Wu, and D. Song, ``Structural bias for aspect sentiment triplet extraction,'' in \emph{Proc. COLING}, 2022, pp. 6736--6745.
+\bibitem{zhao2022cooperative} S. Zhao, W. Chen, and T. Wang, ``Learning cooperative interactions for multi-overlap aspect sentiment triplet extraction,'' in \emph{Findings of EMNLP}, 2022, pp. 3337--3347.
+\bibitem{liang2022stage} S. Liang, Y. Zhao, B. Qin, and T. Liu, ``Span tagging and greedy inference scheme for aspect sentiment triplet extraction,'' in \emph{Proc. AAAI}, 2022.
+\bibitem{xu2023measuring} T. Xu, H. Yang, Z. Wu, J. Chen, F. Zhao, and X. Dai, ``Measuring your ASTE models in the wild: A diversified multi-domain dataset for aspect sentiment triplet extraction,'' in \emph{Findings of ACL}, 2023, pp. 2837--2853.
+\bibitem{xianlong2023tags} L. Xianlong, M. Yang, and Y. Wang, ``Tagging-assisted generation model with encoder and decoder supervision for aspect sentiment triplet extraction,'' in \emph{Proc. EMNLP}, 2023, pp. 2078--2093.
+\bibitem{zhang2023target} Y. Zhang, Y. Yang, M. Li, B. Liang, S. Chen, and R. Xu, ``Target-to-source augmentation for aspect sentiment triplet extraction,'' in \emph{Proc. EMNLP}, 2023, pp. 12165--12177.
+\bibitem{mukherjee2023contraste} R. Mukherjee, N. Kannen, S. Pandey, and P. Goyal, ``CONTRASTE: Supervised contrastive pre-training with aspect-based prompts for aspect sentiment triplet extraction,'' in \emph{Findings of EMNLP}, 2023, pp. 12065--12080.
+\bibitem{sun2024minicongts} Q. Sun, L. Yang, M. Ma, N. Ye, and Q. Gu, ``MiniConGTS: A near ultimate minimalist contrastive grid tagging scheme for aspect sentiment triplet extraction,'' in \emph{Proc. EMNLP}, 2024, pp. 2817--2834.
+\bibitem{su2024refine} G. Su, M. Wu, Z. Huang, Y. Zhang, T. Wang, Y. Hu, and Y. Sha, ``Refine, align, and aggregate: Multi-view linguistic features enhancement for aspect sentiment triplet extraction,'' in \emph{Findings of ACL}, 2024, pp. 3212--3228.
+\bibitem{naglik2024aste} I. Naglik and M. Lango, ``ASTE-Transformer: Modelling dependencies in aspect-sentiment triplet extraction,'' in \emph{Findings of EMNLP}, 2024, pp. 2324--2339.
+\bibitem{hou2025train} X. Hou, L. Fu, C. Meng, K. Du, W. Wang, and H. Hu, ``Train once for all: A transitional approach for efficient aspect sentiment triplet extraction,'' in \emph{Findings of EMNLP}, 2025, pp. 6706--6719.
+\bibitem{chen2024knowledge} Y. Chen, J. Li, and X. Wang, ``Knowledge complementation based dual-table filling approach for aspect sentiment triplet extraction,'' \emph{Neurocomputing}, 2024.
+\bibitem{li2024poscontrast} X. Li, Y. Wang, and B. Liu, ``Improving span-based aspect sentiment triplet extraction with part-of-speech filtering and contrastive learning,'' \emph{Neural Networks}, 2024.
+\bibitem{miller1995wordnet} G. A. Miller, ``WordNet: A lexical database for English,'' \emph{Communications of the ACM}, vol. 38, no. 11, pp. 39--41, 1995.
+\bibitem{lafferty2001crf} J. Lafferty, A. McCallum, and F. Pereira, ``Conditional random fields: Probabilistic models for segmenting and labeling sequence data,'' in \emph{Proc. ICML}, 2001, pp. 282--289.
+\bibitem{wolf2020transformers} T. Wolf et al., ``Transformers: State-of-the-art natural language processing,'' in \emph{Proc. EMNLP: System Demonstrations}, 2020, pp. 38--45.
+\end{thebibliography}
+
+\end{document}
